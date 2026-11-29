@@ -18,6 +18,8 @@ export interface MuscleSummary {
 interface DayEntry {
   exerciseId: string;
   score: number;
+  weightKg: number;
+  reps: number;
   /** Loaded work and bodyweight work are not on the same scale. */
   kind: 'loaded' | 'bodyweight';
 }
@@ -74,6 +76,8 @@ function bestByDay(
       day.set(entry.exerciseId, {
         exerciseId: entry.exerciseId,
         score,
+        weightKg: entry.weightKg,
+        reps: entry.reps,
         kind: kindOf(entry),
       });
     }
@@ -234,6 +238,120 @@ function changeSinceLastTime(
 
   if (!changes.length) return null;
   return changes.reduce((a, b) => a + b, 0);
+}
+
+export interface ExerciseChange {
+  exerciseId: string;
+  /** The day the movement was last trained. */
+  date: string;
+  weightKg: number;
+  reps: number;
+  kind: 'loaded' | 'bodyweight';
+  /** The previous best set for the same movement, when there is one. */
+  previous: {
+    date: string;
+    weightKg: number;
+    reps: number;
+    kind: 'loaded' | 'bodyweight';
+  } | null;
+  /** Change in the implied one-rep max, or null when there is no honest baseline. */
+  changePct: number | null;
+}
+
+export interface MuscleChangeBreakdown {
+  /** The last day this muscle was trained. */
+  date: string;
+  changes: ExerciseChange[];
+}
+
+/**
+ * The movement-by-movement changes behind a muscle's last result.
+ *
+ * `changeSinceLastTime` adds these up into a single number; this returns the
+ * parts so the screen can say which movement moved and by how much. The
+ * biggest drops come first, because a loss is the thing a training log must
+ * not hide.
+ */
+export function muscleExerciseChanges(
+  muscleId: string,
+  exercises: Exercise[],
+  sessions: Session[],
+): MuscleChangeBreakdown | null {
+  const ids = new Set(
+    exercises.filter((e) => e.muscleIds.includes(muscleId)).map((e) => e.id),
+  );
+  if (!ids.size) return null;
+
+  const days = bestByDay(exercises, sessions);
+  const dates = [...days.keys()].sort();
+  if (!dates.length) return null;
+
+  // The last day this muscle was trained, which is not always the last day
+  // there is: a leg day says nothing about the chest.
+  let lastDate: string | null = null;
+  for (let i = dates.length - 1; i >= 0; i -= 1) {
+    const day = days.get(dates[i]);
+    if (!day) continue;
+    const mine = [...day.values()].filter((e) => ids.has(e.exerciseId));
+    if (!mine.length) continue;
+    lastDate = dates[i];
+    break;
+  }
+  if (!lastDate) return null;
+
+  const entries = days.get(lastDate);
+  if (!entries) return null;
+  const earlier = dates.slice(0, dates.indexOf(lastDate));
+
+  const changes: ExerciseChange[] = [];
+
+  for (const entry of entries.values()) {
+    if (!ids.has(entry.exerciseId)) continue;
+
+    let previous: DayEntry | null = null;
+    let previousDate: string | null = null;
+    for (let i = earlier.length - 1; i >= 0; i -= 1) {
+      const found = days.get(earlier[i])?.get(entry.exerciseId);
+      if (found) {
+        previous = found;
+        previousDate = earlier[i];
+        break;
+      }
+    }
+
+    let changePct: number | null = null;
+    if (previous && previousDate && previous.kind === entry.kind && previous.score > 0) {
+      changePct = ((entry.score - previous.score) / previous.score) * 100;
+    }
+
+    changes.push({
+      exerciseId: entry.exerciseId,
+      date: lastDate,
+      weightKg: entry.weightKg,
+      reps: entry.reps,
+      kind: entry.kind,
+      previous:
+        previous && previousDate
+          ? {
+              date: previousDate,
+              weightKg: previous.weightKg,
+              reps: previous.reps,
+              kind: previous.kind,
+            }
+          : null,
+      changePct,
+    });
+  }
+
+  // A drop first, then the smallest gain, then the movements with no baseline.
+  changes.sort((a, b) => {
+    if (a.changePct === null && b.changePct === null) return 0;
+    if (a.changePct === null) return 1;
+    if (b.changePct === null) return -1;
+    return a.changePct - b.changePct;
+  });
+
+  return { date: lastDate, changes };
 }
 
 export function muscleSummaries(

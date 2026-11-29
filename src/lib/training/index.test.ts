@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { muscleIndexSeries, wholeBodyIndexSeries, muscleSummaries } from './index';
+import { muscleIndexSeries, wholeBodyIndexSeries, muscleSummaries, muscleExerciseChanges } from './index';
 import { makeExercise, makeEntry, makeSession } from '@/test/fixtures';
 
 const bench = makeExercise({ id: 'ex-bench', name: 'Bench Press', muscleIds: ['chest'] });
@@ -380,5 +380,92 @@ describe('muscleSummaries', () => {
     // 20 kg × 12 and 25 kg × 6 are close in strength. Epley puts them 7%
     // apart instead of the eighteen percent the old score gave.
     expect(biceps.changePct).toBeCloseTo(7.143, 3);
+  });
+});
+
+describe('muscleExerciseChanges', () => {
+  const curl = makeExercise({ id: 'ex-curl', name: 'Curl', muscleIds: ['biceps'] });
+  const hammer = makeExercise({ id: 'ex-hammer', name: 'Hammer', muscleIds: ['biceps'] });
+  const row = makeExercise({ id: 'ex-row', name: 'Row', muscleIds: ['back'] });
+
+  it('reports every movement of the last trained day with its weights and reps', () => {
+    const sessions = [
+      makeSession('2026-01-01', [
+        makeEntry({ exerciseId: 'ex-curl', weightKg: 20, reps: 10 }),
+        makeEntry({ exerciseId: 'ex-hammer', weightKg: 30, reps: 8 }),
+      ]),
+      makeSession('2026-01-20', [
+        makeEntry({ exerciseId: 'ex-curl', weightKg: 20, reps: 9 }),
+        makeEntry({ exerciseId: 'ex-hammer', weightKg: 30, reps: 9 }),
+      ]),
+    ];
+
+    const result = muscleExerciseChanges('biceps', [curl, hammer], sessions);
+    expect(result?.date).toBe('2026-01-20');
+
+    const byId = new Map(result!.changes.map((c) => [c.exerciseId, c]));
+    const lost = byId.get('ex-curl')!;
+    expect(lost.weightKg).toBe(20);
+    expect(lost.reps).toBe(9);
+    expect(lost.changePct).toBeLessThan(0);
+    expect(lost.previous).toMatchObject({ date: '2026-01-01', weightKg: 20, reps: 10 });
+
+    const gained = byId.get('ex-hammer')!;
+    expect(gained.changePct).toBeGreaterThan(0);
+    expect(gained.previous).toMatchObject({ date: '2026-01-01', weightKg: 30, reps: 8 });
+  });
+
+  it('puts the biggest drop first', () => {
+    const sessions = [
+      makeSession('2026-01-01', [
+        makeEntry({ exerciseId: 'ex-curl', weightKg: 20, reps: 10 }),
+        makeEntry({ exerciseId: 'ex-hammer', weightKg: 30, reps: 10 }),
+      ]),
+      makeSession('2026-01-20', [
+        makeEntry({ exerciseId: 'ex-curl', weightKg: 20, reps: 8 }),
+        makeEntry({ exerciseId: 'ex-hammer', weightKg: 30, reps: 9 }),
+      ]),
+    ];
+
+    const result = muscleExerciseChanges('biceps', [curl, hammer], sessions);
+    expect(result!.changes[0].exerciseId).toBe('ex-curl');
+  });
+
+  it('leaves a movement with no baseline at null, not zero', () => {
+    const sessions = [
+      makeSession('2026-01-20', [makeEntry({ exerciseId: 'ex-curl', weightKg: 20, reps: 10 })]),
+    ];
+
+    const result = muscleExerciseChanges('biceps', [curl], sessions);
+    expect(result!.changes[0].changePct).toBeNull();
+    expect(result!.changes[0].previous).toBeNull();
+  });
+
+  it('leaves a movement that changed from bodyweight to loaded out of the percentage', () => {
+    const dips = makeExercise({ id: 'ex-dips', muscleIds: ['chest'] });
+    const sessions = [
+      makeSession('2026-01-01', [makeEntry({ exerciseId: 'ex-dips', weightKg: 0, reps: 10 })]),
+      makeSession('2026-01-20', [makeEntry({ exerciseId: 'ex-dips', weightKg: 10, reps: 9 })]),
+    ];
+
+    const result = muscleExerciseChanges('chest', [dips], sessions);
+    expect(result!.changes[0].changePct).toBeNull();
+    expect(result!.changes[0].kind).toBe('loaded');
+    expect(result!.changes[0].previous?.kind).toBe('bodyweight');
+  });
+
+  it('uses the last day the muscle was trained, not the last day there is', () => {
+    const sessions = [
+      makeSession('2026-01-01', [makeEntry({ exerciseId: 'ex-curl', weightKg: 20, reps: 10 })]),
+      makeSession('2026-01-20', [makeEntry({ exerciseId: 'ex-curl', weightKg: 20, reps: 9 })]),
+      makeSession('2026-01-25', [makeEntry({ exerciseId: 'ex-row', weightKg: 100, reps: 5 })]),
+    ];
+
+    const result = muscleExerciseChanges('biceps', [curl, row], sessions);
+    expect(result?.date).toBe('2026-01-20');
+  });
+
+  it('returns null when the muscle was never trained', () => {
+    expect(muscleExerciseChanges('biceps', [curl], [])).toBeNull();
   });
 });

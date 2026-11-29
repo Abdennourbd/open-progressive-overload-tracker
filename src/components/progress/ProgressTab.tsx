@@ -4,13 +4,15 @@ import { useMemo, useState } from 'react';
 import { useStore } from '@/lib/client/store';
 import { api } from '@/lib/client/api';
 import { eachDay, rangeStart, RANGE_LABEL, rollUpWeekly, toDateKey, type RangeKey } from '@/lib/training/dates';
-import { muscleIndexSeries, muscleSummaries, wholeBodyIndexSeries } from '@/lib/training/index';
+import { muscleIndexSeries, muscleExerciseChanges, muscleSummaries, wholeBodyIndexSeries } from '@/lib/training/index';
 import { MUSCLE_NAMES } from '@/lib/types';
 import { RangeSelector } from './RangeSelector';
 import { MuscleChips } from './MuscleChips';
 import { HeroChart } from './HeroChart';
 import { RankedMuscleList } from './RankedMuscleList';
 import { ExerciseHistory } from './ExerciseHistory';
+import { MuscleChangeBreakdown } from './MuscleChangeBreakdown';
+import { SessionDetail } from './SessionDetail';
 
 export function ProgressTab() {
   const exercises = useStore((s) => s.exercises);
@@ -19,6 +21,7 @@ export function ProgressTab() {
   const [range, setRange] = useState<RangeKey>('30d');
   const [muscle, setMuscle] = useState<string | null>(null);
   const [openExerciseId, setOpenExerciseId] = useState<string | null>(null);
+  const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const removeSession = useStore((s) => s.removeSession);
@@ -56,6 +59,11 @@ export function ProgressTab() {
   const summaries = useMemo(
     () => muscleSummaries(exercises, sessions, dates),
     [exercises, sessions, dates],
+  );
+
+  const breakdown = useMemo(
+    () => (muscle ? muscleExerciseChanges(muscle, exercises, sessions) : null),
+    [muscle, exercises, sessions],
   );
 
   const muscleExercises = useMemo(() => {
@@ -143,6 +151,12 @@ export function ProgressTab() {
         </section>
       ) : (
         <section>
+          {breakdown && breakdown.changes.length ? (
+            <div className="mb-3">
+              <MuscleChangeBreakdown breakdown={breakdown} exercises={exercises} />
+            </div>
+          ) : null}
+
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
               {MUSCLE_NAMES[muscle] ?? muscle} exercises
@@ -243,19 +257,28 @@ export function ProgressTab() {
               );
             }
 
+            const isOpen = openSessionId === session.id;
             return (
               <div
                 key={session.id}
                 data-testid={`recent-workout-${session.date}`}
-                className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-2.5"
+                className="rounded-xl border border-line bg-surface"
               >
-                <span className="text-sm font-medium tabular-nums">{session.date}</span>
-                <span className="text-xs text-ink-soft">
-                  {session.entries.length}{' '}
-                  {session.entries.length === 1 ? 'exercise' : 'exercises'}
-                </span>
-                <span className="flex items-center gap-2 text-xs tabular-nums text-ink-soft">
-                  {sets} {sets === 1 ? 'set' : 'sets'}
+                <div className="flex items-center gap-2 px-4 py-2.5">
+                  <button
+                    onClick={() => setOpenSessionId(isOpen ? null : session.id)}
+                    aria-expanded={isOpen}
+                    className="flex flex-1 items-center justify-between gap-3 text-left"
+                  >
+                    <span className="text-sm font-medium tabular-nums">{session.date}</span>
+                    <span className="text-xs text-ink-soft">
+                      {session.entries.length}{' '}
+                      {session.entries.length === 1 ? 'exercise' : 'exercises'}
+                    </span>
+                    <span className="text-xs tabular-nums text-ink-soft">
+                      {sets} {sets === 1 ? 'set' : 'sets'}
+                    </span>
+                  </button>
                   {isDemo ? null : (
                     <button
                       onClick={() => setConfirmDeleteId(session.id)}
@@ -273,7 +296,12 @@ export function ProgressTab() {
                       </svg>
                     </button>
                   )}
-                </span>
+                </div>
+                {isOpen ? (
+                  <div className="px-4 pb-3">
+                    <SessionDetail session={session} exercises={exercises} />
+                  </div>
+                ) : null}
               </div>
             );
           })}
